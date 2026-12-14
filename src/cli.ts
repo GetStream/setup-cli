@@ -5,9 +5,12 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { Manifest } from "./manifest.ts";
 
 const TOOL = "getstream";
+
+const MAX_BINARY_BYTES = 100 * 1024 * 1024;
 
 const OS: Record<string, string | undefined> = {
   linux: "linux",
@@ -37,9 +40,8 @@ export async function installCli(manifest: Manifest): Promise<string> {
   const file = await tc.downloadTool(
     new URL(binary.url, manifest.source).toString(),
   );
-  const got = createHash("sha256")
-    .update(await readFile(file))
-    .digest("hex");
+  const data = decodeBinary(await readFile(file), binary.url);
+  const got = createHash("sha256").update(data).digest("hex");
 
   if (got !== binary.sha256.toLowerCase()) {
     throw new Error(
@@ -47,6 +49,7 @@ export async function installCli(manifest: Manifest): Promise<string> {
     );
   }
 
+  await writeFile(file, data);
   await chmod(file, 0o755);
   return tc.cacheFile(file, TOOL, TOOL, manifest.version);
 }
@@ -75,6 +78,26 @@ export function renderConfig(input: string): string {
     config += "telemetry: off\n";
   }
   return config;
+}
+
+// decodeBinary unpacks a download that arrived gzip-encoded: the toolkit
+// saves a response as sent, and the manifest's checksum is of the binary.
+export function decodeBinary(data: Buffer, url: string): Buffer {
+  if (data[0] !== 0x1f || data[1] !== 0x8b) {
+    return data;
+  }
+  try {
+    return gunzipSync(data, { maxOutputLength: MAX_BINARY_BYTES });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+      throw new Error(
+        `The download of ${url} unpacks to more than ${MAX_BINARY_BYTES} bytes`,
+      );
+    }
+    throw new Error(`The download of ${url} is not a valid gzip file`, {
+      cause: error,
+    });
+  }
 }
 
 export function platformKey(

@@ -23388,7 +23388,9 @@ import { createHash } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir2, readFile, writeFile as writeFile2 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join as join4 } from "node:path";
+import { gunzipSync } from "node:zlib";
 var TOOL = "getstream";
+var MAX_BINARY_BYTES = 100 * 1024 * 1024;
 var OS = {
   linux: "linux",
   darwin: "darwin"
@@ -23412,12 +23414,14 @@ async function installCli(manifest) {
   const file = await downloadTool(
     new URL(binary.url, manifest.source).toString()
   );
-  const got = createHash("sha256").update(await readFile(file)).digest("hex");
+  const data = decodeBinary(await readFile(file), binary.url);
+  const got = createHash("sha256").update(data).digest("hex");
   if (got !== binary.sha256.toLowerCase()) {
     throw new Error(
       `Checksum mismatch for ${binary.url}: got ${got}, want ${binary.sha256}`
     );
   }
+  await writeFile2(file, data);
   await chmod2(file, 493);
   return cacheFile(file, TOOL, TOOL, manifest.version);
 }
@@ -23443,6 +23447,23 @@ function renderConfig(input) {
     config += "telemetry: off\n";
   }
   return config;
+}
+function decodeBinary(data, url) {
+  if (data[0] !== 31 || data[1] !== 139) {
+    return data;
+  }
+  try {
+    return gunzipSync(data, { maxOutputLength: MAX_BINARY_BYTES });
+  } catch (error2) {
+    if (error2.code === "ERR_BUFFER_TOO_LARGE") {
+      throw new Error(
+        `The download of ${url} unpacks to more than ${MAX_BINARY_BYTES} bytes`
+      );
+    }
+    throw new Error(`The download of ${url} is not a valid gzip file`, {
+      cause: error2
+    });
+  }
 }
 function platformKey(platform2 = process.platform, arch3 = process.arch) {
   const os7 = OS[platform2];
