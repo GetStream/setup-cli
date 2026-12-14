@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   major-tag:
-    runs-on: ubuntu-latest
+    # Pushes the tag, and the org IP allow list only admits static-IP runners.
+    runs-on: { group: github-public-amd64 }
     steps:
       - uses: actions/checkout@v5
       - run: |
